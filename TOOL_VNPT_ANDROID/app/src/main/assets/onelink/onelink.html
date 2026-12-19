@@ -59,6 +59,20 @@ details .inside{padding:0 12px 12px}
 #backupListBox .backup-entry{display:block;width:100%;box-sizing:border-box;padding:10px 9px;border:0;border-bottom:1px solid #ccd5df;background:transparent;color:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere;line-height:1.35}
 #backupListBox .backup-entry.selected{background:#d6e8fb;box-shadow:inset 4px 0 0 #0759ad}
 #backupListBox .backup-entry span{display:block;overflow-wrap:anywhere}
+/* Thu nho chu danh sach backup tren man hinh dien thoai */
+#backupListBox .backup-entry,
+#backupListBox .backup-entry span,
+#backupListBox .backup-entry b{
+  font-size:15px !important;
+  line-height:1.35 !important;
+  font-weight:400;
+}
+#backupListBox .backup-entry b{font-weight:700 !important;}
+@media(min-width:521px){
+  #backupListBox .backup-entry,
+  #backupListBox .backup-entry span,
+  #backupListBox .backup-entry b{font-size:16px !important;}
+}
 #panel .backup-result{margin-top:8px;white-space:pre-wrap}
 </style>
 
