@@ -940,6 +940,7 @@ window.addEventListener('DOMContentLoaded',updateLoginUI);
 const API='/api/modem';
 const TOKEN_ID='SDK_TECH';
 let serial='', modelName='', current='';
+let connectedSerial=''; // Serial chỉ được xác nhận sau khi getDeviceInfo thành công.
 let wanConfigList=[];
 let wifiConfigList=[];
 // Cache là nguồn dữ liệu duy nhất cho màn hình Sửa sau khi đã Xem cấu hình.
@@ -1481,6 +1482,7 @@ function backToConnection(){
 
 async function connectDevice(){
  serial=$('serial').value.trim(); if(!serial){toast('Nhập Serial Number',false);return}
+ connectedSerial=''; // Xóa trạng thái cũ, chỉ xác nhận lại sau khi API thành công.
  const loginBox=$('login');
  let p=loginBox.querySelector('#connectProgress');
  if(!p){
@@ -1496,6 +1498,7 @@ async function connectDevice(){
   const d=await apiGet('/getDeviceInfo',{serialNumber:serial});
   cp('Đang lấy thông tin thiết bị...',80);
   modelName=d?.body?.modelName||'GW040-NS';
+  connectedSerial=serial; // Cho phép Backup/Restore dùng đúng modem đã kết nối.
   $('deviceTitle').textContent=`${serial} · ${modelName}`;
   $('login').classList.add('hidden');$('home').classList.remove('hidden');status('Kết nối thành công');
  }catch(e){cp('✗ '+e.message,100);toast(e.message,false)}
