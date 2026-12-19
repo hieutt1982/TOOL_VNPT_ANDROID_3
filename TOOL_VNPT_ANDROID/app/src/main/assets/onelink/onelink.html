@@ -50,6 +50,16 @@ details .inside{padding:0 12px 12px}
 .feature-progress .fp-bar{height:100%;width:0%;background:#2563eb;border-radius:99px;transition:width .25s ease}
 .feature-progress .fp-log{margin-top:7px;font-size:11px;color:#334155;white-space:pre-wrap;max-height:90px;overflow:auto}
 
+
+/* NAT PORT + BACKUP/RESTORE: styles scoped to these new modules only */
+#panel .backup-buttons-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+#panel .backup-buttons-grid button{width:100%;min-width:0;min-height:46px;margin:0;padding:8px 6px;white-space:normal;line-height:1.2}
+#panel .backup-compact{margin:8px 0;padding:10px}
+#backupListBox.backup-list-compact{width:100%;max-width:100%;box-sizing:border-box;margin-top:8px;border:1px solid #ccd5df;border-radius:8px;min-height:120px;max-height:55vh;overflow-y:auto;overflow-x:hidden;padding:2px}
+#backupListBox .backup-entry{display:block;width:100%;box-sizing:border-box;padding:10px 9px;border:0;border-bottom:1px solid #ccd5df;background:transparent;color:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere;line-height:1.35}
+#backupListBox .backup-entry.selected{background:#d6e8fb;box-shadow:inset 4px 0 0 #0759ad}
+#backupListBox .backup-entry span{display:block;overflow-wrap:anywhere}
+#panel .backup-result{margin-top:8px;white-space:pre-wrap}
 </style>
 
 <style id="font-size-final">
@@ -893,8 +903,10 @@ button.danger{background:#dc2626!important;color:#fff!important}
 <button class="menu-btn" onclick="openSection('ping')"><b>6. PING DNS</b><span>Ping host</span></button>
 <button class="menu-btn" onclick="openSection('topology')"><b>7. TOPOLOGY</b><span>Xem sơ đồ / thiết bị kết nối</span></button>
 <button class="menu-btn" onclick="openSection('password')"><b>8. WEB LOGIN PASSWORD</b><span>Đổi mật khẩu admin</span></button>
-<button class="menu-btn" onclick="openSection('reboot')"><b>9. REBOOT MODEM</b><span>Khởi động lại modem</span></button>
-<button class="menu-btn" onclick="openSection('firmware')"><b>10. UPDATE FIRMWARE</b><span>Xem phiên bản và cập nhật firmware</span></button>
+<button class="menu-btn" onclick="openSection('nat')"><b>9. NAT PORT</b><span>Xem / thêm / sửa / xóa Port Forwarding</span></button>
+<button class="menu-btn" onclick="openSection('reboot')"><b>10. REBOOT MODEM</b><span>Khởi động lại modem</span></button>
+<button class="menu-btn" onclick="openSection('firmware')"><b>11. UPDATE FIRMWARE</b><span>Xem phiên bản và cập nhật firmware</span></button>
+<button class="menu-btn" onclick="openSection('backup')"><b>12. BACKUP / RESTORE</b><span>Tạo, xem danh sách, khôi phục và xóa backup</span></button>
 </div></div>
 </section>
 
@@ -1490,8 +1502,8 @@ async function connectDevice(){
 }
 function openSection(name){current=name;$('home').classList.add('hidden');$('section').classList.remove('hidden');showView()}
 function goHome(){$('section').classList.add('hidden');$('home').classList.remove('hidden');current=''}
-function showView(){ if(current==='firmware')return viewFirmware(); if(current==='device')return viewDevice(); if(current==='wifi')return viewWifi(); if(current==='wan')return viewWan(); if(current==='lan')return viewLan(); if(current==='optical')return viewOptical(); if(current==='ping')return viewPing(); if(current==='password')return viewPassword(); if(current==='reboot')return viewReboot(); if(current==='topology')return viewTopology() }
-function showSet(){ if(current==='firmware')return viewFirmware(); if(current==='device')return noSet('DEVICE INFO / SLID'); if(current==='wifi')return setWifi(); if(current==='wan')return setWanMenu(); if(current==='lan')return setLan(); if(current==='optical')return noSet('OPTICAL'); if(current==='ping')return setPing(); if(current==='password')return setPassword(); if(current==='reboot')return setReboot(); if(current==='topology')return noSet('TOPOLOGY - Xem cấu hình') }
+function showView(){ if(current==='firmware')return viewFirmware(); if(current==='device')return viewDevice(); if(current==='wifi')return viewWifi(); if(current==='wan')return viewWan(); if(current==='lan')return viewLan(); if(current==='optical')return viewOptical(); if(current==='ping')return viewPing(); if(current==='password')return viewPassword(); if(current==='nat')return viewNat(); if(current==='reboot')return viewReboot(); if(current==='topology')return viewTopology(); if(current==='backup')return viewBackup() }
+function showSet(){ if(current==='firmware')return viewFirmware(); if(current==='device')return noSet('DEVICE INFO / SLID'); if(current==='wifi')return setWifi(); if(current==='wan')return setWanMenu(); if(current==='lan')return setLan(); if(current==='optical')return noSet('OPTICAL'); if(current==='ping')return setPing(); if(current==='password')return setPassword(); if(current==='nat')return setNat(); if(current==='reboot')return setReboot(); if(current==='topology')return noSet('TOPOLOGY - Xem cấu hình'); if(current==='backup')return viewBackup() }
 
 /* UPDATE FIRMWARE: API dựa trên HAR do người dùng cung cấp */
 let firmwareList=[];
@@ -2484,6 +2496,386 @@ async function doPing(){
    progressError('PING lỗi: '+e.message);
    $('pingResult').innerHTML=`<div class="status err">✗ ${esc(e.message)}</div>`;
  }
+}
+
+
+
+/* ============================================================
+   NAT PORT - chuyển nguyên logic nghiệp vụ từ modem_gas.html
+   ============================================================ */
+/* ===== NAT PORT: module độc lập, dùng lại apiGet/apiPost và cơ chế action hiện có ===== */
+let natWanList=[];
+let natSelectedWanIndex=null;
+let natRules=[];
+let natEditingRule=null;
+
+function natGetBody(data){
+  const b=data?.body;
+  return Array.isArray(b)?b:(Array.isArray(b?.data)?b.data:[]);
+}
+function natIsInternetWan(w){
+  const service=String(w?.serviceList||'').toUpperCase();
+  const name=String(w?.wanName||'').toUpperCase();
+  const internet=service.includes('INTERNET') || (w?.natEnable===true && !service.includes('TR069') && !name.includes('TR069'));
+  return w?.enable!==false && w?.natEnable!==false && internet;
+}
+function natWanOptions(){
+  return natWanList.filter(natIsInternetWan).map(w=>({
+    index:Number(w.wanIndex),
+    label:`WAN ${w.wanIndex} · ${w.wanName||'Internet'} · ${w.connectionStatus||'Không rõ trạng thái'}`
+  })).filter(w=>Number.isInteger(w.index));
+}
+function natWanSelectHtml(){
+  const opts=natWanOptions();
+  return '<label>WAN Internet</label><select id="natWanSelect" onchange="changeNatWan(this.value)">'+
+    opts.map(w=>`<option value="${w.index}" ${Number(w.index)===Number(natSelectedWanIndex)?'selected':''}>${esc(w.label)}</option>`).join('')+
+    '</select>';
+}
+async function natLoadWans(){
+  const d=await apiGet('/getDeviceConfig',{modelName,serialNumber:serial,command:'getWanConfig'});
+  natWanList=natGetBody(d);
+  const opts=natWanOptions();
+  if(!opts.length)throw new Error('Không tìm thấy WAN Internet phù hợp để cấu hình NAT Port.');
+  if(!opts.some(w=>w.index===Number(natSelectedWanIndex))){
+    const def=natWanList.find(w=>natIsInternetWan(w)&&w.isDefaultGateway===true);
+    natSelectedWanIndex=def?Number(def.wanIndex):opts[0].index;
+  }
+}
+async function natLoadRules(){
+  const d=await apiGet('/getDeviceConfig',{modelName,serialNumber:serial,command:'getPortFwdConfig',wanIndex:natSelectedWanIndex});
+  natRules=natGetBody(d);
+  return natRules;
+}
+async function viewNat(){
+  $('panel').innerHTML='<h2>NAT PORT</h2><div class="status">Đang tải WAN Internet và danh sách Port Forwarding...</div>';
+  try{
+    await natLoadWans();
+    await natLoadRules();
+    renderNatView();
+    progressDone('Đã tải danh sách NAT Port');
+  }catch(e){
+    $('panel').innerHTML='<h2>NAT PORT</h2><div class="status err">Không tải được NAT Port: '+esc(e.message)+'</div><button class="secondary" onclick="viewNat()">TẢI LẠI</button>';
+    progressError('NAT Port: '+e.message);
+  }
+}
+function renderNatView(){
+  const rows=natRules.length?natRules.map((r,i)=>`
+    <div class="item">
+      <h3>${esc(r.application||('NAT Rule '+(i+1)))}</h3>
+      ${row('WAN Index',r.wanIndex??natSelectedWanIndex)}
+      ${row('Rule Index',r.ruleIndex??'')}
+      ${row('External Port',`${r.externalPort_Start??''}${Number(r.externalPort_End)!==Number(r.externalPort_Start)?' - '+r.externalPort_End:''}`)}
+      ${row('Internal IP',r.internalClient||'')}
+      ${row('Internal Port',`${r.internalPort_Start??''}${Number(r.internalPort_End)!==Number(r.internalPort_Start)?' - '+r.internalPort_End:''}`)}
+      ${row('Protocol',r.protocol||'')}
+      <div class="grid" style="margin-top:10px"><button class="secondary" onclick="natEdit(${i})">SỬA</button><button class="danger" onclick="natDelete(${i})">XÓA</button></div>
+    </div>`).join(''):'<div class="status">WAN này chưa có quy tắc NAT Port.</div>';
+  $('panel').innerHTML='<h2>NAT PORT</h2>'+natWanSelectHtml()+
+    `<div class="status">Đang xem ${natRules.length} quy tắc NAT trên WAN ${esc(natSelectedWanIndex)}.</div>`+
+    '<div class="grid"><button onclick="natNew()">＋ THÊM NAT PORT</button><button class="secondary" onclick="viewNat()">↻ TẢI LẠI</button></div>'+rows;
+}
+async function changeNatWan(value){
+  const n=Number(value);if(!Number.isInteger(n))return;
+  natSelectedWanIndex=n;
+  $('panel').innerHTML='<h2>NAT PORT</h2><div class="status">Đang tải quy tắc NAT của WAN đã chọn...</div>';
+  try{await natLoadRules();renderNatView();progressDone('Đã tải NAT Port của WAN '+n)}
+  catch(e){$('panel').innerHTML='<h2>NAT PORT</h2><div class="status err">'+esc(e.message)+'</div><button class="secondary" onclick="viewNat()">THỬ LẠI</button>';progressError(e.message)}
+}
+function setNat(){
+  if(!natWanOptions().length){viewNat();return}
+  natNew();
+}
+function natNew(){natEditingRule=null;renderNatForm({});}
+function natEdit(index){
+  const r=natRules[index];if(!r)return;
+  natSelectedWanIndex=Number(r.wanIndex??natSelectedWanIndex);
+  natEditingRule={...r};
+  renderNatForm(r);
+}
+function natFormChangeWan(value){
+  if(natEditingRule)return;
+  const n=Number(value);if(!Number.isInteger(n))return;
+  natSelectedWanIndex=n;
+  renderNatForm({});
+}
+function renderNatForm(r){
+  const editing=!!natEditingRule;
+  $('panel').innerHTML='<h2>'+(editing?'SỬA NAT PORT':'THÊM NAT PORT')+'</h2>'+natWanSelectHtml().replace('changeNatWan(this.value)','natFormChangeWan(this.value)').replace('<select id="natWanSelect"','<select id="natWanSelect" '+(editing?'disabled':'') )+
+    '<label>Tên ứng dụng / Ghi chú</label><input id="natApp" maxlength="64" placeholder="Ví dụ: HTTP_Server" value="'+esc(r.application||'')+'">'+
+    '<label>External Port bắt đầu</label><input id="natExtStart" type="number" min="1" max="65535" value="'+esc(r.externalPort_Start??'')+'" placeholder="80">'+
+    '<label>External Port kết thúc</label><input id="natExtEnd" type="number" min="1" max="65535" value="'+esc(r.externalPort_End??r.externalPort_Start??'')+'" placeholder="80">'+
+    '<label>Internal IP (địa chỉ thiết bị trong LAN)</label><input id="natClient" type="text" inputmode="decimal" value="'+esc(r.internalClient||'')+'" placeholder="192.168.1.100">'+
+    '<label>Internal Port bắt đầu</label><input id="natIntStart" type="number" min="1" max="65535" value="'+esc(r.internalPort_Start??'')+'" placeholder="80">'+
+    '<label>Internal Port kết thúc</label><input id="natIntEnd" type="number" min="1" max="65535" value="'+esc(r.internalPort_End??r.internalPort_Start??'')+'" placeholder="80">'+
+    '<label>Protocol</label><select id="natProtocol">'+['ALL','TCP','UDP'].map(x=>`<option value="${x}" ${String(r.protocol||'ALL').toUpperCase()===x?'selected':''}>${x}</option>`).join('')+'</select>'+ 
+    '<div class="grid" style="margin-top:14px"><button onclick="natSave()">'+(editing?'LƯU THAY ĐỔI':'THÊM NAT PORT')+'</button><button class="secondary" onclick="viewNat()">HỦY / QUAY LẠI</button></div>'+
+    (editing?'<div class="status">Rule Index: '+esc(r.ruleIndex??'Không rõ')+'. Khi sửa sẽ giữ nguyên WAN và Rule Index.</div>':'<div class="status">Quy tắc mới sẽ được tạo trên WAN đang chọn.</div>');
+}
+function natReadForm(){
+  const num=id=>{const v=Number($(id).value);if(!Number.isInteger(v)||v<1||v>65535)throw new Error('Port phải là số nguyên từ 1 đến 65535.');return v};
+  const es=num('natExtStart'),ee=num('natExtEnd'),is=num('natIntStart'),ie=num('natIntEnd');
+  if(es>ee||is>ie)throw new Error('Port bắt đầu phải nhỏ hơn hoặc bằng port kết thúc.');
+  if((ee-es)!==(ie-is))throw new Error('Số lượng port External và Internal phải bằng nhau.');
+  const ip=$('natClient').value.trim();
+  const parts=ip.split('.');
+  if(parts.length!==4||parts.some(x=>!/^\d{1,3}$/.test(x)||Number(x)<0||Number(x)>255))throw new Error('Địa chỉ Internal IP không hợp lệ.');
+  const app=$('natApp').value.trim()||'Custom';
+  return {externalPort_Start:es,externalPort_End:ee,internalPort_Start:is,internalPort_End:ie,internalClient:ip,protocol:$('natProtocol').value,application:app};
+}
+async function natSave(){
+  let values;try{values=natReadForm()}catch(e){toast(e.message,false);return}
+  if(!beginAction())return;
+  try{
+    const editing=!!natEditingRule;
+    const body={...values,wanIndex:editing?Number(natEditingRule.wanIndex):Number(natSelectedWanIndex)};
+    if(editing)body.ruleIndex=Number(natEditingRule.ruleIndex);
+    else body.ruleIndex=0; // Theo payload addPortFwd trong HAR người dùng cung cấp.
+    if(editing&&!Number.isInteger(body.ruleIndex))throw new Error('Không xác định được Rule Index để sửa quy tắc NAT.');
+    const msg=(editing?'Xác nhận cập nhật':'Xác nhận thêm')+' NAT Port?\n\nWAN: '+body.wanIndex+'\nExternal: '+values.externalPort_Start+'-'+values.externalPort_End+'\nInternal: '+values.internalClient+':'+values.internalPort_Start+'-'+values.internalPort_End+'\nProtocol: '+values.protocol;
+    if(!confirm(msg))return;
+    await apiPost({command:editing?'updatePortFwd':'addPortFwd',modelName,serialNumber:serial,body});
+    toast('API đã nhận lệnh. Đang kiểm tra lại danh sách NAT...',true);
+    await natLoadRules();renderNatView();progressDone('Đã gửi lệnh và tải lại danh sách NAT');
+  }catch(e){progressError('NAT Port lỗi: '+e.message);toast('Không thể lưu NAT Port: '+e.message,false)}
+  finally{endAction()}
+}
+async function natDelete(index){
+  const r=natRules[index];if(!r)return;
+  if(!confirm('Bạn chắc chắn muốn xóa quy tắc NAT này?\n\n'+(r.application||'NAT')+'\nExternal Port: '+r.externalPort_Start+'-'+r.externalPort_End+'\nInternal IP: '+r.internalClient+'\nWAN: '+r.wanIndex+' · Rule Index: '+r.ruleIndex))return;
+  if(!beginAction())return;
+  try{
+    await apiPost({command:'deletePortFwd',modelName,serialNumber:serial,body:{wanIndex:Number(r.wanIndex??natSelectedWanIndex),ruleIndex:Number(r.ruleIndex)}});
+    toast('API đã nhận lệnh xóa. Đang kiểm tra lại danh sách...',true);
+    await natLoadRules();renderNatView();progressDone('Đã gửi lệnh xóa và tải lại danh sách NAT');
+  }catch(e){progressError('Xóa NAT lỗi: '+e.message);toast('Không thể xóa NAT Port: '+e.message,false)}
+  finally{endAction()}
+}
+
+/* ============================================================
+   BACKUP / RESTORE - chuyển nguyên logic nghiệp vụ từ modem_gas.html
+   ============================================================ */
+let modemBackupList=[];
+let modemBackupSelectedIndex=-1;
+
+function viewBackup(){
+  modemBackupList=[];
+  modemBackupSelectedIndex=-1;
+  $('panel').innerHTML=`
+    <h2>12. BACKUP / RESTORE</h2>
+    <div class="item backup-compact">
+      <div class="backup-buttons-grid">
+        <button type="button" onclick="createModemBackup()">📦 Sao Lưu</button>
+        <button type="button" onclick="loadModemBackupList()">📋 Ds Sao lưu</button>
+        <button type="button" onclick="restoreModemBackup()">♻️ Khôi phục</button>
+        <button type="button" class="danger" onclick="deleteAllModemBackups()">🗑️ Zóa tất cả</button>
+      </div>
+      <div id="backupActionResult" class="status backup-result" hidden></div>
+      <div id="backupListBox" class="backup-list-compact"></div>
+    </div>`;
+  // Cho giao dien render xong roi moi tinh chieu cao; tranh trinh duyet tu cuon xuong cuoi trang.
+  requestAnimationFrame(()=>{window.scrollTo(0,0);fitBackupListBox();});
+}
+
+function fitBackupListBox(){
+  const listBox=$('backupListBox');
+  if(!listBox || current!=='backup') return;
+  const top=listBox.getBoundingClientRect().top;
+  const available=Math.max(100, window.innerHeight-top-22);
+  listBox.style.height=available+'px';
+  listBox.style.minHeight='0';
+  listBox.style.maxHeight=available+'px';
+}
+
+if(!window.__backupListResizeBound){
+  window.addEventListener('resize',fitBackupListBox);
+  window.__backupListResizeBound=true;
+}
+
+function backupActionStatus(message,ok=true){
+  const el=$('backupActionResult');
+  if(el){el.textContent=message;el.hidden=false;el.className='status backup-result '+(ok?'ok':'err');}
+}
+
+function ensureBackupTarget(){
+  if(!serial || !connectedSerial || connectedSerial!==serial){
+    throw new Error('Chưa kết nối modem hợp lệ. Vui lòng quay lại và kết nối modem trước.');
+  }
+  if(!modelName) modelName='GW040-NS';
+}
+
+function setBackupSelection(index){
+  const n=Number(index);
+  const item=modemBackupList[n];
+  if(!item) return;
+  modemBackupSelectedIndex=n;
+  const listBox=$('backupListBox');
+  if(listBox){
+    listBox.querySelectorAll('.backup-entry').forEach((el,i)=>{
+      el.classList.toggle('selected',i===n);
+      el.setAttribute('aria-pressed',i===n?'true':'false');
+    });
+  }
+  // Khong hien khung thong bao khi chon file; mau nen cua dong da chon la dau hieu nhan biet.
+  const status=$('backupActionResult');
+  if(status){status.textContent='';status.hidden=true;}
+}
+
+async function loadModemBackupList(){
+  if(!beginAction()) return;
+  try{
+    ensureBackupTarget();
+    modemBackupSelectedIndex=-1;
+    progressStart('Đang tải danh sách backup...');
+    progressStep('Đang chuẩn bị thông tin modem...',10);
+    const listBox=$('backupListBox');
+    if(listBox) listBox.innerHTML='<div class="backup-empty">Đang tải...</div>';
+    const result=await apiGet('/getBackupList',{modelName,serialNumber:serial});
+    const body=result?.body;
+    modemBackupList=Array.isArray(body)?body:(Array.isArray(body?.list)?body.list:(Array.isArray(body?.data)?body.data:[]));
+    if(!modemBackupList.length){
+      if(listBox) listBox.innerHTML='<div class="backup-empty">Không có backup</div>';
+      backupActionStatus('Không tìm thấy backup cho modem '+serial+'.');
+      progressDone('Đã tải danh sách backup: không có dữ liệu');
+      return;
+    }
+    if(listBox){
+      listBox.innerHTML=modemBackupList.map((b,i)=>{
+        const date=String(b.date||(b.backup_date?new Date(Number(b.backup_date)).toLocaleString('vi-VN'):'')||'Không rõ ngày');
+        const name=String(b.backupName||b.name||('Backup '+(i+1)));
+        // Chi rut gon ten hien thi; ten file va URL goc trong modemBackupList khong thay doi.
+        const displayDateSource=name+' '+date;
+        let displayDate='';
+        let m=displayDateSource.match(/(20\d{2})[-_/]?(\d{2})[-_/]?(\d{2})[ T_-]?(\d{2})[:_-]?(\d{2})/);
+        if(m) displayDate=m[3]+'/'+m[2]+' '+m[4]+':'+m[5];
+        if(!displayDate && b.backup_date){
+          const raw=Number(b.backup_date);
+          const d=new Date(raw<1000000000000?raw*1000:raw);
+          if(!isNaN(d.getTime())) displayDate=String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+        }
+        if(!displayDate){
+          const d=new Date(date);
+          if(!isNaN(d.getTime())) displayDate=String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+        }
+        const shortName=displayDate?'Backup '+displayDate:(name.length>58?(name.slice(0,34)+'…'+name.slice(-16)):name);
+        const sourceSerial=String(b.serialNumber||'');
+        const firmware=String(b.softwareVersion||'');
+        const url=String(b.url||'');
+        return '<div class="backup-entry" role="button" tabindex="0" aria-pressed="false" title="'+esc(name)+'" onclick="setBackupSelection('+i+')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();setBackupSelection('+i+')}">'+
+          '<span><b>'+(i+1)+'. '+esc(shortName)+'</b><br>'+esc(date)+
+          (sourceSerial?'<br>Serial nguồn: '+esc(sourceSerial):'')+
+          (firmware?'<br>Firmware: '+esc(firmware):'')+
+          (!url?'<br><span class="err">Không có URL</span>':'')+
+          '</span></div>';
+      }).join('');
+    }
+    backupActionStatus('Đã tải '+modemBackupList.length+' backup. Bấm vào một file để chọn.');
+    progressDone('Đã hiển thị '+modemBackupList.length+' backup');
+  }catch(e){
+    const listBox=$('backupListBox');
+    if(listBox) listBox.innerHTML='<div class="backup-empty err">Lỗi tải danh sách: '+esc(e.message)+'</div>';
+    backupActionStatus('Tải danh sách backup thất bại: '+e.message,false);
+    progressError('Tải danh sách backup thất bại: '+e.message);
+    toast(e.message,false);
+  }finally{endAction()}
+}
+
+async function createModemBackup(){
+  if(!beginAction()) return;
+  try{
+    ensureBackupTarget();
+    const now=new Date();
+    const pad=n=>String(n).padStart(2,'0');
+    const name='Backup_'+now.getFullYear()+pad(now.getMonth()+1)+pad(now.getDate())+'_'+pad(now.getHours())+pad(now.getMinutes())+pad(now.getSeconds());
+    if(!confirm('Tạo backup cho modem '+serial+' với tên tự động "'+name+'"?')) return;
+    progressStart('Đang tạo backup modem...');
+    progressStep('Đang chuẩn bị tên backup và thông tin modem...',15);
+    backupActionStatus('Đang gửi yêu cầu tạo backup...');
+    const result=await apiGet('/backup',{modelName,serialNumber:serial,backupName:name});
+    progressStep('API đã tiếp nhận yêu cầu tạo backup...',92);
+    backupActionStatus('Đã gửi yêu cầu tạo backup cho '+serial+'. '+(result.errorMessage||''));
+    progressDone('Tạo backup thành công');
+    toast('Đã gửi yêu cầu tạo backup.',true);
+  }catch(e){
+    progressError('Tạo backup thất bại: '+e.message);
+    backupActionStatus('Tạo backup thất bại: '+e.message,false);
+    toast(e.message,false);
+  }
+  finally{endAction()}
+}
+
+async function deleteAllModemBackups(){
+  if(!beginAction()) return;
+  try{
+    ensureBackupTarget();
+    const first=confirm('API của modem chỉ hỗ trợ XÓA TOÀN BỘ backup. Bạn có chắc muốn xóa tất cả backup của modem '+serial+'?');
+    if(!first) return;
+    const second=confirm('XÁC NHẬN LẦN CUỐI: toàn bộ bản backup của modem '+serial+' sẽ bị xóa. Không thể hoàn tác. Tiếp tục?');
+    if(!second) return;
+    progressStart('Đang xóa toàn bộ backup...');
+    progressStep('Đã xác nhận xóa backup của modem '+serial+'...',15);
+    backupActionStatus('Đang xóa toàn bộ backup của modem...');
+    const result=await apiGet('/deleteBackup',{modelName,serialNumber:serial});
+    if(Number(result?.errorCode)!==200) throw new Error(result?.errorMessage||'API không xác nhận xóa thành công.');
+    modemBackupList=[];
+    modemBackupSelectedIndex=-1;
+    const listBox=$('backupListBox');
+    if(listBox) listBox.innerHTML='<div class="backup-empty">Không có backup</div>';
+    backupActionStatus('Đã gửi lệnh xóa toàn bộ backup của modem '+serial+'.');
+    progressDone('Đã xóa toàn bộ backup');
+    toast('Đã xóa toàn bộ backup của modem.',true);
+  }catch(e){
+    backupActionStatus('Xóa backup thất bại: '+e.message,false);
+    progressError('Xóa backup thất bại: '+e.message);
+    toast(e.message,false);
+  }finally{endAction()}
+}
+
+async function restoreModemBackup(){
+  if(!beginAction()) return;
+  try{
+    ensureBackupTarget();
+    const selected=modemBackupList[modemBackupSelectedIndex];
+    if(!selected) throw new Error('Vui lòng tải danh sách và chọn một backup cần khôi phục.');
+    const backupUrl=String(selected.url||'').trim();
+    if(!backupUrl) throw new Error('Backup được chọn không có URL hợp lệ.');
+    let parsed;
+    try{parsed=new URL(backupUrl)}catch(e){throw new Error('URL của backup được chọn không hợp lệ.');}
+    if(!['http:','https:'].includes(parsed.protocol)) throw new Error('URL backup phải bắt đầu bằng http:// hoặc https://.');
+    if(!confirm('Xác nhận khôi phục backup đã chọn vào modem '+serial+' ('+modelName+')? Thao tác có thể làm thay đổi cấu hình modem.')) return;
+    progressStart('Đang khôi phục backup...');
+    progressStep('Đang kiểm tra thông tin modem đích...',10);
+    backupActionStatus('Đang kiểm tra thông tin modem đích...');
+    const info=await apiGet('/getDeviceInfo',{serialNumber:serial});
+    progressStep('Đã đọc thông tin modem đích...',45);
+    const targetBody=info?.body||{};
+    const targetModel=String(targetBody.modelName||modelName||'GW040-NS');
+    const urlParts=decodeURIComponent(parsed.pathname).split('/').filter(Boolean);
+    const backupKey=urlParts[urlParts.length-1]||'';
+    const backupParts=backupKey.split('*');
+    if(backupParts.length<9 || !/^\d+$/.test(backupParts[1]||'')){
+      throw new Error('Không đọc được cấu trúc URL backup do API trả về.');
+    }
+    const sourceModel=String(backupParts[2]||'').trim();
+    const sourceFirmware=String(backupParts[5]||'').trim();
+    if(!sourceModel || !sourceFirmware) throw new Error('URL backup thiếu model hoặc firmware của modem nguồn.');
+    if(sourceModel.toUpperCase()!==targetModel.toUpperCase()){
+      throw new Error('Model backup nguồn ('+sourceModel+') khác model modem đích ('+targetModel+').');
+    }
+    progressStep('Đã kiểm tra model và firmware backup...',65);
+    backupActionStatus('Đang gửi lệnh khôi phục backup đã chọn...');
+    const result=await apiPost({
+      command:'restore',modelName:targetModel,serialNumber:serial,
+      body:{backup_date:'null',url:backupUrl,softwareVersion:sourceFirmware}
+    });
+    progressDone('API đã tiếp nhận yêu cầu khôi phục backup');
+    backupActionStatus('API phản hồi errorCode '+(result.errorCode??'không rõ')+' – '+(result.errorMessage||'Đã tiếp nhận yêu cầu restore')+'. Vui lòng kiểm tra cấu hình modem thực tế sau khi xử lý.');
+    toast('API đã tiếp nhận yêu cầu khôi phục. Hãy kiểm tra modem.',true);
+  }catch(e){
+    progressError('Khôi phục backup thất bại: '+e.message);
+    backupActionStatus('Khôi phục thất bại: '+e.message,false);
+    toast(e.message,false);
+  }
+  finally{endAction()}
 }
 
 function viewReboot(){setReboot()}
