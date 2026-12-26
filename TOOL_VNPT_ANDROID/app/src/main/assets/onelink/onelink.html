@@ -2602,7 +2602,11 @@ function setNat(){
   if(!natWanOptions().length){viewNat();return}
   natNew();
 }
-function natNew(){natEditingRule=null;renderNatForm({});}
+function natNextRuleIndex(){
+  const indexes=natRules.map(r=>Number(r.ruleIndex)).filter(Number.isInteger);
+  return indexes.length?Math.max(...indexes)+1:0;
+}
+function natNew(){natEditingRule=null;renderNatForm({ruleIndex:natNextRuleIndex()});}
 function natEdit(index){
   const r=natRules[index];if(!r)return;
   natSelectedWanIndex=Number(r.wanIndex??natSelectedWanIndex);
@@ -2618,6 +2622,9 @@ function natFormChangeWan(value){
 function renderNatForm(r){
   const editing=!!natEditingRule;
   $('panel').innerHTML='<h2>'+(editing?'SỬA NAT PORT':'THÊM NAT PORT')+'</h2>'+natWanSelectHtml().replace('changeNatWan(this.value)','natFormChangeWan(this.value)').replace('<select id="natWanSelect"','<select id="natWanSelect" '+(editing?'disabled':'') )+
+    (editing
+      ? '<div class="status">Rule Index: '+esc(r.ruleIndex??'Không rõ')+'. Khi sửa sẽ giữ nguyên WAN và Rule Index.</div>'
+      : '<label>Rule Index</label><input id="natRuleIndex" type="number" min="0" step="1" value="'+esc(r.ruleIndex??natNextRuleIndex())+'" placeholder="0"><div class="status">Tự đề xuất Rule Index tiếp theo; bạn có thể thay đổi nếu cần.</div>')+
     '<label>Tên ứng dụng / Ghi chú</label><input id="natApp" maxlength="64" placeholder="Ví dụ: HTTP_Server" value="'+esc(r.application||'')+'">'+
     '<label>External Port bắt đầu</label><input id="natExtStart" type="number" min="1" max="65535" value="'+esc(r.externalPort_Start??'')+'" placeholder="80">'+
     '<label>External Port kết thúc</label><input id="natExtEnd" type="number" min="1" max="65535" value="'+esc(r.externalPort_End??r.externalPort_Start??'')+'" placeholder="80">'+
@@ -2626,7 +2633,7 @@ function renderNatForm(r){
     '<label>Internal Port kết thúc</label><input id="natIntEnd" type="number" min="1" max="65535" value="'+esc(r.internalPort_End??r.internalPort_Start??'')+'" placeholder="80">'+
     '<label>Protocol</label><select id="natProtocol">'+['ALL','TCP','UDP'].map(x=>`<option value="${x}" ${String(r.protocol||'ALL').toUpperCase()===x?'selected':''}>${x}</option>`).join('')+'</select>'+ 
     '<div class="grid" style="margin-top:14px"><button onclick="natSave()">'+(editing?'LƯU THAY ĐỔI':'THÊM NAT PORT')+'</button><button class="secondary" onclick="viewNat()">HỦY / QUAY LẠI</button></div>'+
-    (editing?'<div class="status">Rule Index: '+esc(r.ruleIndex??'Không rõ')+'. Khi sửa sẽ giữ nguyên WAN và Rule Index.</div>':'<div class="status">Quy tắc mới sẽ được tạo trên WAN đang chọn.</div>');
+    (!editing?'<div class="status">Quy tắc mới sẽ được tạo trên WAN đang chọn với Rule Index đã nhập.</div>':'');
 }
 function natReadForm(){
   const num=id=>{const v=Number($(id).value);if(!Number.isInteger(v)||v<1||v>65535)throw new Error('Port phải là số nguyên từ 1 đến 65535.');return v};
@@ -2637,7 +2644,15 @@ function natReadForm(){
   const parts=ip.split('.');
   if(parts.length!==4||parts.some(x=>!/^\d{1,3}$/.test(x)||Number(x)<0||Number(x)>255))throw new Error('Địa chỉ Internal IP không hợp lệ.');
   const app=$('natApp').value.trim()||'Custom';
-  return {externalPort_Start:es,externalPort_End:ee,internalPort_Start:is,internalPort_End:ie,internalClient:ip,protocol:$('natProtocol').value,application:app};
+  const result={externalPort_Start:es,externalPort_End:ee,internalPort_Start:is,internalPort_End:ie,internalClient:ip,protocol:$('natProtocol').value,application:app};
+  if(!natEditingRule){
+    const raw=$('natRuleIndex')?.value?.trim();
+    if(raw===''||!/^\d+$/.test(raw))throw new Error('Rule Index phải là số nguyên không âm.');
+    const ruleIndex=Number(raw);
+    if(!Number.isSafeInteger(ruleIndex)||ruleIndex<0)throw new Error('Rule Index không hợp lệ.');
+    result.ruleIndex=ruleIndex;
+  }
+  return result;
 }
 async function natSave(){
   let values;try{values=natReadForm()}catch(e){toast(e.message,false);return}
@@ -2645,9 +2660,12 @@ async function natSave(){
   try{
     const editing=!!natEditingRule;
     const body={...values,wanIndex:editing?Number(natEditingRule.wanIndex):Number(natSelectedWanIndex)};
-    if(editing)body.ruleIndex=Number(natEditingRule.ruleIndex);
-    else body.ruleIndex=0; // Theo payload addPortFwd trong HAR người dùng cung cấp.
-    if(editing&&!Number.isInteger(body.ruleIndex))throw new Error('Không xác định được Rule Index để sửa quy tắc NAT.');
+    if(editing){
+      body.ruleIndex=Number(natEditingRule.ruleIndex);
+      if(!Number.isInteger(body.ruleIndex))throw new Error('Không xác định được Rule Index để sửa quy tắc NAT.');
+    }else{
+      body.ruleIndex=Number(values.ruleIndex);
+    }
     const msg=(editing?'Xác nhận cập nhật':'Xác nhận thêm')+' NAT Port?\n\nWAN: '+body.wanIndex+'\nExternal: '+values.externalPort_Start+'-'+values.externalPort_End+'\nInternal: '+values.internalClient+':'+values.internalPort_Start+'-'+values.internalPort_End+'\nProtocol: '+values.protocol;
     if(!confirm(msg))return;
     await apiPost({command:editing?'updatePortFwd':'addPortFwd',modelName,serialNumber:serial,body});
